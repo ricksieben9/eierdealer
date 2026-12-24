@@ -1,6 +1,7 @@
-// De drie eieren op het podium, op volgorde van plaats.
+// Tekeningen van de eieren: het podium en de dealer op het QR-scherm.
 
-const EGG = '<path d="M0-30C14-30 23-6 23 8C23 22 12 30 0 30C-12 30-23 22-23 8C-23-6-14-30 0-30Z" fill="#fffaf2"/>';
+const egg = fill => `<path d="M0-30C14-30 23-6 23 8C23 22 12 30 0 30C-12 30-23 22-23 8C-23-6-14-30 0-30Z" fill="${fill}"/>`;
+const EGG = egg('#fffaf2');
 const CLOTHES = 'M-22 13C-19 24-10 30 0 30C10 30 19 24 22 13C10 19-10 19-22 13Z';
 const SUNGLASSES = '<path d="M-21-7H21V-4H-21ZM-17-5H-3A7 9 0 0 1-17-5ZM3-5H17A7 9 0 0 1 3-5Z" fill="#3e2f22"/>';
 
@@ -41,4 +42,23 @@ const knight = svg('Ridder', `
   <path d="M-29 7H-7V17C-7 25-13 29-18 31C-23 29-29 25-29 17Z" fill="#8a5a34"/>
   <path d="M-18 10V27M-26 16H-10" stroke="#f0cf9f" stroke-width="3"/>`);
 
+export const DEALER = `<svg class="dealer" viewBox="-32 -42 64 63" aria-hidden="true">
+  ${EGG}
+  ${SUNGLASSES}
+  <path d="M-4 5Q2 7 6 3" fill="none" stroke="#3e2f22" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M-31 40C-31 20-27 12-20 7L0 21L20 7C27 12 31 20 31 40Z" fill="#c39a63"/>
+  <path d="M-20 7L-26 0L-27 13L-13 32L0 21ZM20 7L26 0L27 13L13 32L0 21Z" fill="#9c7646"/>
+  <path d="M-17-14C-18-34-11-40 0-35C11-40 18-34 17-14Z" fill="#5a4030"/>
+  <path d="M-17.3-21Q0-15 17.3-21V-13H-17.3Z" fill="#a3291c"/>
+  <ellipse cy="-13" rx="29" ry="5" fill="#5a4030"/>
+</svg>`;
+
+export const HAND = `<svg class="hand" viewBox="0 0 51 30" aria-hidden="true">
+  <g fill="#fffaf2" stroke="#d9c3a5" stroke-width="1.5"><rect x="1" y="1" width="15" height="28" rx="7.5"/><rect x="18" y="1" width="15" height="28" rx="7.5"/><rect x="35" y="1" width="15" height="28" rx="7.5"/></g>
+</svg>`;
+
+// Klein ei voor het midden van de QR-code, rond het punt 0,0 en 60 hoog.
+export const QR_EGG = egg('#e5c9a5') + SUNGLASSES;
+
+// Op volgorde van plaats.
 export const PODIUM_EGGS = [king, princess, knight];

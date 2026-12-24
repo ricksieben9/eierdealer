@@ -106,14 +106,7 @@ export function groupOrders(orders, today) {
   };
 }
 
-export function sortPeople(people, orders) {
-  const latest = {};
-  for (const o of orders) {
-    if (o.createdAt > (latest[o.personId] ?? '')) latest[o.personId] = o.createdAt;
-  }
-  return people.filter(p => !p.hidden).sort((a, b) =>
-    (latest[b.id] ?? '').localeCompare(latest[a.id] ?? '') || a.name.localeCompare(b.name, 'nl'));
-}
+export const sortPeople = people => [...people].sort((a, b) => a.name.localeCompare(b.name, 'nl'));
 
 // Wie de laatste 12 maanden de meeste geleverde eieren had. Een gelijk aantal geeft dezelfde plaats.
 export function ranking({ people, orders }, today) {

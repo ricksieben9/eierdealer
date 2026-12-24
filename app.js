@@ -3,10 +3,9 @@ import {
   extractUrl, linkFor, linkAmounts, expiringLinks, groupOrders, sortPeople, ranking, findByName, backupDue,
 } from './logic.js';
 import { load, save, toBackup, parseBackup } from './storage.js';
-import { PODIUM_EGGS } from './eggs.js';
+import { DEALER, HAND, PODIUM_EGGS, QR_EGG } from './eggs.js';
 import { qrcode } from './vendor/qrcode.js';
 
-const TOP_NAMES = 9;
 const DAY_ERROR = 'Kies een dag van maandag tot en met vrijdag.';
 
 const UNDO_MS = 5000;
@@ -21,12 +20,13 @@ let renderedDay;
 const today = () => toDay(new Date());
 const esc = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const personName = id => state.people.find(p => p.id === id).name;
+const visiblePeople = () => sortPeople(state.people.filter(p => !p.hidden));
 const findOrder = id => state.orders.find(o => o.id === id);
 
 function render() {
   const { scrollY } = window;
   renderedDay = today();
-  app.innerHTML = { home, order: orderForm, qr, settings, links, ranking: rankingPage }[view.name]();
+  app.innerHTML = { home, order: orderForm, qr, settings, people: peoplePage, links, ranking: rankingPage }[view.name]();
   window.scrollTo(0, scrollY);
 }
 
@@ -163,16 +163,13 @@ const choice = (label, selected, action, value) =>
   `<button data-action="${action}" data-value="${esc(value)}" aria-pressed="${selected}">${esc(label)}</button>`;
 
 function names() {
-  const { draft, query, showAll } = view;
-  const people = sortPeople(state.people, state.orders);
+  const { draft, query } = view;
+  const people = visiblePeople();
   const text = query.trim().toLowerCase();
-  let shown = people.filter(p => p.name.toLowerCase().includes(text));
-  const more = !text && !showAll && shown.length > TOP_NAMES;
-  if (more) shown = shown.slice(0, TOP_NAMES);
+  const shown = people.filter(p => p.name.toLowerCase().includes(text));
   const selected = state.people.find(p => p.id === draft.personId);
   if (selected && !shown.includes(selected)) shown.unshift(selected);
   return shown.map(p => choice(p.name, p === selected, 'person', p.id)).join('')
-    + (more ? `<button class="link" data-action="show-all">Alle ${people.length} namen</button>` : '')
     + (text && !people.some(p => p.name.toLowerCase() === text)
       ? `<button class="new-name" data-action="add-name">"${esc(query.trim())}" toevoegen</button>` : '');
 }
@@ -261,7 +258,7 @@ function addName() {
 function submitQuery() {
   const text = view.query.trim().toLowerCase();
   if (!text) return;
-  const matches = sortPeople(state.people, state.orders).filter(p => p.name.toLowerCase().includes(text));
+  const matches = visiblePeople().filter(p => p.name.toLowerCase().includes(text));
   const match = findByName(matches, text) ?? (matches.length === 1 ? matches[0] : null);
   if (match) selectPerson(match.id);
   else if (!matches.length) addName();
@@ -288,11 +285,32 @@ function deleteOrder() {
 
 // ---------- QR ----------
 
+// Eivormige puntjes die elkaar net raken (met kleinere puntjes mislukt scannen soms), met een ei in het midden. Niveau H herstelt tot 30%, het ei bedekt ongeveer 5%.
 function qrSvg(url) {
-  const code = qrcode(0, 'M');
+  const code = qrcode(0, 'H');
   code.addData(url);
   code.make();
-  return code.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
+  const size = code.getModuleCount();
+  const middle = (size - 1) / 2;
+  const radius = size * 0.13;
+  let dots = '';
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) {
+      const inCorner = (row < 7 && (col < 7 || col >= size - 7)) || (row >= size - 7 && col < 7);
+      const inMiddle = Math.hypot(row - middle, col - middle) < radius;
+      if (code.isDark(row, col) && !inCorner && !inMiddle) {
+        dots += `M${col + 0.5} ${row}c.45 0 .6.25.6.53a.6.55 0 0 1-1.2 0c0-.28.15-.53.6-.53z`;
+      }
+    }
+  }
+  const corner = (x, y) => `<g transform="translate(${x} ${y})">
+    <rect x=".5" y=".5" width="6" height="6" rx="1.8" fill="none" stroke="#3e2f22"/>
+    <rect x="2" y="2" width="3" height="3" rx="1.1" fill="#3e2f22"/></g>`;
+  return `<svg viewBox="0 0 ${size} ${size}" role="img" aria-label="QR-code om te betalen">
+    <path d="${dots}" fill="#3e2f22"/>
+    ${corner(0, 0)}${corner(size - 7, 0)}${corner(0, size - 7)}
+    <g transform="translate(${size / 2} ${size / 2}) scale(${radius * 1.7 / 60})">${QR_EGG}</g>
+  </svg>`;
 }
 
 function qr() {
@@ -305,13 +323,18 @@ function qr() {
   }[link.status];
   return `
     <main class="qr">
+      ${DEALER}
+      <div class="sign">
+      ${HAND}${HAND}
       <h1>${order ? esc(personName(order.personId)) : 'Test QR'}</h1>
-      <p>${order ? `${formatBoxes(order.boxes)} · ` : ''}<strong>${formatEuro(amount)}</strong></p>
+      <p>${order ? `${formatBoxes(order.boxes)} · ` : ''}${formatEuro(amount)}</p>
       ${problem ? `
         <div class="problem">
           <p>${problem}</p>
           <button data-action="links" data-amount="${amount}">${link.status === 'missing' ? 'Link toevoegen' : 'Link bijwerken'}</button>
-        </div>` : `<div class="code" role="img" aria-label="QR-code om te betalen">${qrSvg(link.url)}</div>`}
+        </div>` : qrSvg(link.url)}
+      </div>
+      ${order && !problem && navigator.share ? '<button data-action="share">Deel betaallink</button>' : ''}
       <div class="grid ${order ? 'two' : ''}">
         <button data-action="${order ? 'home' : 'links'}" data-amount="${amount}">Sluiten</button>
         ${order ? '<button class="primary" data-action="qr-paid">Betaald</button>' : ''}
@@ -319,27 +342,29 @@ function qr() {
     </main>`;
 }
 
+async function shareLink() {
+  const { personId, boxes, amountCents } = findOrder(view.id);
+  const { url } = linkFor(state.links, amountCents, today());
+  const text = `Hoi ${personName(personId)}, hier is de betaallink voor ${formatBoxes(boxes)} eieren (${formatEuro(amountCents)}): ${url}`;
+  try {
+    await navigator.share({ text });
+  } catch (error) {
+    if (error.name !== 'AbortError') alert('Delen is niet gelukt. Probeer het opnieuw.');
+  }
+}
+
 // ---------- Instellingen ----------
 
 function settings() {
   const ready = linkAmounts(state).slice(0, MAX_BOXES).filter(a => state.links[a]).length;
-  const people = [...state.people].sort((a, b) => a.hidden - b.hidden || a.name.localeCompare(b.name, 'nl'));
   return `
     <header class="bar">
       <h1>Instellingen</h1>
       <button class="link" data-action="home">Klaar</button>
     </header>
     <main>
-      <h2>Namen</h2>
-      <form class="row" id="add-person">
-        <input type="text" id="new-person" placeholder="Nieuwe naam" aria-label="Nieuwe naam" autocomplete="off" autocorrect="off" autocapitalize="words">
-        <button>Toevoegen</button>
-      </form>
-      ${people.map(p => `
-        <div class="row ${p.hidden ? 'hidden-name' : ''}">
-          <input type="text" data-rename="${esc(p.id)}" value="${esc(p.name)}" aria-label="Naam wijzigen" autocomplete="off" autocorrect="off">
-          <button data-action="hide" data-id="${esc(p.id)}">${p.hidden ? 'Tonen' : 'Verbergen'}</button>
-        </div>`).join('')}
+      <h2>Bestellen</h2>
+      <button class="nav" data-action="people">Namen<span>${visiblePeople().length} ›</span></button>
 
       <h2>Betalen</h2>
       <button class="nav" data-action="links">Betaallinks<span>${ready} van ${MAX_BOXES} ingesteld ›</span></button>
@@ -359,6 +384,35 @@ function settings() {
       <input type="file" id="restore-file" accept=".json,application/json" hidden>
     </main>`;
 }
+
+// ---------- Namen ----------
+
+function peoplePage() {
+  const hidden = sortPeople(state.people.filter(p => p.hidden));
+  return `
+    <header class="bar">
+      <h1>Namen</h1>
+      <button class="link" data-action="settings">Klaar</button>
+    </header>
+    <main>
+      <form class="row" id="add-person">
+        <input type="text" id="new-person" placeholder="Nieuwe naam" aria-label="Nieuwe naam" autocomplete="off" autocorrect="off" autocapitalize="words">
+        <button>Toevoegen</button>
+      </form>
+      ${visiblePeople().map(personRow).join('')}
+      ${hidden.length ? `
+        <details class="done" ${view.doneOpen ? 'open' : ''}>
+          <summary>Verborgen namen (${hidden.length})</summary>
+          ${hidden.map(personRow).join('')}
+        </details>` : ''}
+    </main>`;
+}
+
+const personRow = p => `
+  <div class="row">
+    <input type="text" data-rename="${esc(p.id)}" value="${esc(p.name)}" aria-label="Naam wijzigen" autocomplete="off" autocorrect="off">
+    <button data-action="hide" data-id="${esc(p.id)}">${p.hidden ? 'Tonen' : 'Verbergen'}</button>
+  </div>`;
 
 // ---------- Betaallinks ----------
 
@@ -479,6 +533,8 @@ async function restoreBackup(input) {
 const actions = {
   home: () => go('home'),
   settings: () => go('settings'),
+  people: () => go('people'),
+  share: shareLink,
   links: ({ amount }) => go('links', { amount: Number(amount) }),
   ranking: () => go('ranking'),
   new: newOrder,
@@ -490,7 +546,6 @@ const actions = {
   'qr-paid': () => { findOrder(view.id).paid = true; save(localStorage, state); go('home'); },
   'test-qr': (_, button) => go('qr', { amount: Number(button.closest('.payment').dataset.amount) }),
   person: ({ value }) => selectPerson(value),
-  'show-all': () => { view.showAll = true; render(); },
   'add-name': addName,
   boxes: ({ value }) => setDraft({ boxes: Number(value) }),
   day: ({ value }) => setDraft({ day: value }),
