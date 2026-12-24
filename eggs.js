@@ -32,11 +32,10 @@ const princess = svg('Prinses', `
 const knight = svg('Ridder', `
   <path d="M1-33C-2-46-16-48-24-38C-18-39-15-36-13-30Z" fill="#a3291c"/>
   ${EGG}
-  <path d="M-24 9C-25-10-15-34 0-34C15-34 25-10 24 9L14 13V-1H-14V13Z" fill="#9aa3a8"/>
-  <path d="M-18-13H18L15 0H-15Z" fill="#3e2f22"/>
-  <g fill="#fff"><circle cx="-7" cy="-6" r="2.4"/><circle cx="7" cy="-6" r="2.4"/></g>
-  <path d="M0-34V-13" stroke="#7b858b" stroke-width="2.5"/>
-  <path d="M-4 8H4" stroke="#3e2f22" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M-24 10C-25-10-15-34 0-34C15-34 25-10 24 10L16 14V-5C16-11 11-15 0-15C-11-15-16-11-16-5V14Z" fill="#9aa3a8"/>
+  <path d="M0-34V-15" stroke="#7b858b" stroke-width="2.5"/>
+  ${SUNGLASSES}
+  <path d="M-4 9Q1 11 5 8" fill="none" stroke="#3e2f22" stroke-width="1.5" stroke-linecap="round"/>
   <path d="M27-22L30-17V16H24V-17Z" fill="#c3cacd"/>
   <path d="M19 16H35V19H19ZM25 19H29V28H25Z" fill="#8a5a34"/>
   <path d="M-29 7H-7V17C-7 25-13 29-18 31C-23 29-29 25-29 17Z" fill="#8a5a34"/>
