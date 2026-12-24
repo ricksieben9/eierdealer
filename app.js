@@ -1,13 +1,19 @@
 import {
   MAX_BOXES, toDay, isWorkday, nextWorkday, dayOptions, dayLabel, dateLabel, formatEuro, parseEuro, formatBoxes,
-  extractUrl, linkFor, linkAmounts, expiringLinks, groupOrders, sortPeople, findByName, backupDue,
+  extractUrl, linkFor, linkAmounts, expiringLinks, groupOrders, sortPeople, ranking, findByName, backupDue,
 } from './logic.js';
 import { load, save, toBackup, parseBackup } from './storage.js';
+import { PODIUM_EGGS } from './eggs.js';
 import { qrcode } from './vendor/qrcode.js';
 
 const TOP_NAMES = 9;
+const DAY_ERROR = 'Kies een dag van maandag tot en met vrijdag.';
+
+const UNDO_MS = 5000;
+const SWIPE_WIDTH = 104;
 
 const app = document.querySelector('#app');
+const toast = document.querySelector('#toast');
 let state = load(localStorage);
 let view = { name: 'home' };
 let renderedDay;
@@ -20,12 +26,13 @@ const findOrder = id => state.orders.find(o => o.id === id);
 function render() {
   const { scrollY } = window;
   renderedDay = today();
-  app.innerHTML = { home, order: orderForm, qr, settings, links }[view.name]();
+  app.innerHTML = { home, order: orderForm, qr, settings, links, ranking: rankingPage }[view.name]();
   window.scrollTo(0, scrollY);
 }
 
 function go(name, props = {}) {
   view = { name, ...props };
+  toast.hidden = true;
   render();
   window.scrollTo(0, 0);
 }
@@ -43,6 +50,11 @@ function home() {
   return `
     <header class="bar">
       <h1>Bestellingen</h1>
+      <button class="link" data-action="ranking" aria-label="Eierkoningen">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H3.5v1.5A3.5 3.5 0 0 0 7 11M17 6h3.5v1.5A3.5 3.5 0 0 1 17 11M12 15v5M8 20h8"/>
+        </svg>
+      </button>
       <button class="link" data-action="settings" aria-label="Instellingen">
         <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" aria-hidden="true">
           <circle cx="12" cy="12" r="5.5" stroke-width="2.5"/><circle cx="12" cy="12" r="8.5" stroke-width="3" stroke-dasharray="3.34"/>
@@ -72,6 +84,8 @@ function home() {
 function orderRow(o) {
   const showDay = o.delivered || o.day < today();
   return `
+    <div class="swipe">
+    <button class="remove" data-action="remove" data-id="${esc(o.id)}">Verwijder</button>
     <article>
       <button class="order" data-action="edit" data-id="${esc(o.id)}">
         <span class="egg" role="img" aria-label="${formatBoxes(o.boxes)}">${o.boxes}</span>
@@ -83,11 +97,53 @@ function orderRow(o) {
         ${toggle('Geleverd', o.delivered, 'delivered', o.id)}
         ${o.paid ? '' : `<button data-action="qr" data-id="${esc(o.id)}">QR</button>`}
       </div>
-    </article>`;
+    </article>
+    </div>`;
 }
 
 const toggle = (label, on, action, id) =>
   `<button class="toggle" data-action="${action}" data-id="${esc(id)}" aria-pressed="${on}">${on ? '✓ ' : ''}${label}</button>`;
+
+function removeOrder(id) {
+  const order = findOrder(id);
+  state.orders = state.orders.filter(o => o !== order);
+  commit();
+  toast.querySelector('span').textContent = `Bestelling van ${personName(order.personId)} verwijderd`;
+  toast.querySelector('button').onclick = () => {
+    toast.hidden = true;
+    state.orders.push(order);
+    commit();
+  };
+  toast.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { toast.hidden = true; }, UNDO_MS);
+}
+
+// ---------- Eierkoningen ----------
+
+function rankingPage() {
+  const list = ranking(state, today());
+  return `
+    <header class="bar">
+      <h1>Eierkoningen</h1>
+      <button class="link" data-action="home">Klaar</button>
+    </header>
+    <main>
+      <p class="hint">Geleverde eieren in de laatste 12 maanden</p>
+      ${list.length ? `
+        <div class="podium">
+          ${list.slice(0, 3).map((p, i) => `
+            <div class="step step-${i + 1}">
+              ${PODIUM_EGGS[i]}
+              <div class="block"><strong>${p.place}</strong><span class="who">${esc(p.name)}</span><span>${p.eggs} eieren</span></div>
+            </div>`).join('')}
+        </div>` : '<p class="empty">Nog geen geleverde bestellingen.</p>'}
+      ${list.length > 3 ? `
+        <div class="ranks">
+          ${list.slice(3).map(p => `<div><span class="place">${p.place}</span><span class="who">${esc(p.name)}</span><span>${p.eggs} eieren</span></div>`).join('')}
+        </div>` : ''}
+    </main>`;
+}
 
 // ---------- Bestelling toevoegen of wijzigen ----------
 
@@ -124,7 +180,8 @@ function names() {
 function orderForm() {
   const { id, draft, query, unit } = view;
   const days = dayOptions(today());
-  const other = !days.includes(draft.day);
+  const other = draft.day && !days.includes(draft.day);
+  const ready = draft.personId && draft.day;
   return `
     <header class="bar">
       <h1>${id ? 'Bestelling wijzigen' : 'Nieuwe bestelling'}</h1>
@@ -148,7 +205,7 @@ function orderForm() {
       <label class="field">Andere datum
         <input type="date" id="other-day" value="${other ? draft.day : ''}">
       </label>
-      <p class="error" id="day-error" role="alert"></p>
+      <p class="error" id="day-error" role="alert">${draft.day ? '' : DAY_ERROR}</p>
 
       <h2>Betaald?</h2>
       <div class="grid two">
@@ -158,14 +215,28 @@ function orderForm() {
       ${id ? '<button class="danger" data-action="delete">Bestelling verwijderen</button>' : ''}
     </main>
     <footer>
-      ${draft.paid ? '' : `<button data-action="save-qr" ${draft.personId ? '' : 'disabled'}>Opslaan en QR tonen</button>`}
-      <button class="primary" data-action="save" ${draft.personId ? '' : 'disabled'}>Opslaan</button>
+      ${draft.paid ? '' : `<button data-action="save-qr" ${ready ? '' : 'disabled'}>Opslaan en QR tonen</button>`}
+      <button class="primary" data-action="save" ${ready ? '' : 'disabled'}>Opslaan</button>
     </footer>`;
 }
 
 function setDraft(change) {
   Object.assign(view.draft, change);
   render();
+}
+
+// iOS geeft al een datum door zodra de datumkiezer opent. Het veld moet dan blijven staan,
+// anders sluit de kiezer meteen. Daarom hier geen render().
+function pickOtherDay(value) {
+  const { draft } = view;
+  draft.day = value && isWorkday(value) ? value : null;
+  document.querySelector('#day-error').textContent = draft.day ? '' : DAY_ERROR;
+  for (const button of document.querySelectorAll('[data-action=day]')) {
+    button.setAttribute('aria-pressed', button.dataset.value === draft.day);
+  }
+  for (const button of document.querySelectorAll('footer button')) {
+    button.disabled = !draft.personId || !draft.day;
+  }
 }
 
 // Voegt een naam toe, of haalt een verborgen naam terug.
@@ -409,7 +480,9 @@ const actions = {
   home: () => go('home'),
   settings: () => go('settings'),
   links: ({ amount }) => go('links', { amount: Number(amount) }),
+  ranking: () => go('ranking'),
   new: newOrder,
+  remove: ({ id }) => removeOrder(id),
   edit: ({ id }) => editOrder(id),
   paid: ({ id }) => { const o = findOrder(id); o.paid = !o.paid; commit(); },
   delivered: ({ id }) => { const o = findOrder(id); o.delivered = !o.delivered; commit(); },
@@ -430,6 +503,58 @@ const actions = {
   restore: () => document.querySelector('#restore-file').click(),
 };
 
+// ---------- Vegen om te verwijderen ----------
+
+let drag = null; // de veeg die nu bezig is
+let swiped = false; // na een veeg volgt soms nog een tik op de knop onder de vinger
+
+const openRow = () => document.querySelector('.swipe.open');
+
+function setOpen(row, open) {
+  row.classList.toggle('open', open);
+  row.querySelector('article').style.transform = open ? `translateX(${-SWIPE_WIDTH}px)` : '';
+}
+
+app.addEventListener('pointerdown', event => {
+  swiped = false;
+  const row = event.target.closest('.swipe');
+  const open = openRow();
+  if (open && open !== row) setOpen(open, false);
+  if (!row || !event.isPrimary || event.target.closest('.remove')) return;
+  drag = { row, x: event.clientX, y: event.clientY, start: row === open ? -SWIPE_WIDTH : 0, active: false };
+});
+
+app.addEventListener('pointermove', event => {
+  if (!drag || !event.isPrimary) return;
+  const dx = event.clientX - drag.x;
+  if (!drag.active) {
+    if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(event.clientY - drag.y)) return;
+    drag.active = swiped = true;
+    drag.row.classList.add('dragging');
+    drag.row.setPointerCapture(event.pointerId);
+  }
+  drag.offset = Math.max(-SWIPE_WIDTH, Math.min(0, drag.start + dx));
+  drag.row.querySelector('article').style.transform = `translateX(${drag.offset}px)`;
+});
+
+function endDrag() {
+  if (drag?.active) {
+    drag.row.classList.remove('dragging');
+    setOpen(drag.row, drag.offset < -SWIPE_WIDTH / 2);
+  }
+  drag = null;
+}
+app.addEventListener('pointerup', endDrag);
+app.addEventListener('pointercancel', endDrag);
+
+app.addEventListener('click', event => {
+  const open = openRow();
+  const closing = open && open.contains(event.target) && !event.target.closest('.remove');
+  if (closing && !swiped) setOpen(open, false);
+  if (closing || swiped) event.stopImmediatePropagation();
+  swiped = false;
+});
+
 app.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (button) actions[button.dataset.action](button.dataset, button);
@@ -446,13 +571,7 @@ app.addEventListener('keydown', event => {
 });
 
 app.addEventListener('change', ({ target }) => {
-  if (target.id === 'other-day' && target.value) {
-    if (isWorkday(target.value)) setDraft({ day: target.value });
-    else {
-      target.value = '';
-      document.querySelector('#day-error').textContent = 'Kies een dag van maandag tot en met vrijdag.';
-    }
-  }
+  if (target.id === 'other-day') pickOtherDay(target.value);
   if (target.id === 'price') setPrice(target);
   if (target.id === 'restore-file' && target.files.length) restoreBackup(target);
   if (target.dataset.rename) renamePerson(target);

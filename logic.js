@@ -1,6 +1,7 @@
 // Datums zijn lokale 'JJJJ-MM-DD'-teksten, bedragen hele centen.
 
 const WARN_DAYS = 14;
+const EGGS_PER_BOX = 10;
 export const MAX_BOXES = 10;
 
 const pad = n => String(n).padStart(2, '0');
@@ -112,6 +113,22 @@ export function sortPeople(people, orders) {
   }
   return people.filter(p => !p.hidden).sort((a, b) =>
     (latest[b.id] ?? '').localeCompare(latest[a.id] ?? '') || a.name.localeCompare(b.name, 'nl'));
+}
+
+// Wie de laatste 12 maanden de meeste geleverde eieren had. Een gelijk aantal geeft dezelfde plaats.
+export function ranking({ people, orders }, today) {
+  const yearAgo = `${today.slice(0, 4) - 1}${today.slice(4)}`;
+  const totals = new Map();
+  for (const o of orders) {
+    if (!o.delivered || o.day <= yearAgo) continue;
+    const total = totals.get(o.personId) ?? { eggs: 0, latest: '' };
+    total.eggs += o.boxes * EGGS_PER_BOX;
+    if (o.createdAt > total.latest) total.latest = o.createdAt;
+    totals.set(o.personId, total);
+  }
+  const list = people.filter(p => totals.has(p.id)).map(p => ({ name: p.name, ...totals.get(p.id) }))
+    .sort((a, b) => b.eggs - a.eggs || b.latest.localeCompare(a.latest));
+  return list.map(({ name, eggs }) => ({ name, eggs, place: 1 + list.filter(x => x.eggs > eggs).length }));
 }
 
 export const findByName = (people, name) =>
