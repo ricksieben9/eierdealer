@@ -1,0 +1,116 @@
+// Datums zijn lokale 'JJJJ-MM-DD'-teksten, bedragen hele centen.
+
+const WARN_DAYS = 14;
+export const MAX_BOXES = 10;
+
+const pad = n => String(n).padStart(2, '0');
+const toDate = day => {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y, m - 1, d);
+};
+
+export const toDay = date =>
+  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+
+export function addDays(day, n) {
+  const date = toDate(day);
+  date.setDate(date.getDate() + n);
+  return toDay(date);
+}
+
+export const isWorkday = day => ![0, 6].includes(toDate(day).getDay());
+
+export function nextWorkday(day) {
+  do day = addDays(day, 1); while (!isWorkday(day));
+  return day;
+}
+
+export function dayOptions(today) {
+  const days = isWorkday(today) ? [today] : [];
+  let day = today;
+  for (let i = 0; i < 5; i++) days.push(day = nextWorkday(day));
+  return days;
+}
+
+export function dayLabel(day, today, short = false) {
+  if (day === today) return 'Vandaag';
+  if (day === addDays(today, 1)) return 'Morgen';
+  const style = short ? 'short' : 'long';
+  const text = toDate(day).toLocaleDateString('nl-NL', { weekday: style, day: 'numeric', month: style });
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+export const formatEuro = cents =>
+  (cents / 100).toLocaleString('nl-NL', { style: 'currency', currency: 'EUR' });
+
+export function parseEuro(text) {
+  const match = text.trim().match(/^€?\s*(\d{1,4})(?:[.,](\d{1,2}))?$/);
+  if (!match) return null;
+  return Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) || null;
+}
+
+export const formatBoxes = n => `${n} ${n === 1 ? 'doos' : 'dozen'}`;
+
+export function extractUrl(text) {
+  const match = text.match(/https:\/\/[^\s<>"']+/i);
+  if (!match) return null;
+  try {
+    return new URL(match[0].replace(/[.,;:!?)]+$/, '')).href;
+  } catch {
+    return null;
+  }
+}
+
+export function linkFor(links, amountCents, today) {
+  const link = links[amountCents];
+  if (!link) return { status: 'missing' };
+  const expired = link.validUntil && link.validUntil < today;
+  return { ...link, status: expired ? 'expired' : 'ok' };
+}
+
+// Alleen bedragen die nog gebruikt kunnen worden: de huidige prijs en onbetaalde bestellingen.
+export function expiringLinks({ links, orders, priceCents }, today) {
+  const amounts = new Set(orders.filter(o => !o.paid).map(o => o.amountCents));
+  for (let n = 1; n <= MAX_BOXES; n++) amounts.add(n * priceCents);
+  const limit = addDays(today, WARN_DAYS);
+  return [...amounts]
+    .filter(a => links[a]?.validUntil && links[a].validUntil <= limit)
+    .sort((a, b) => a - b);
+}
+
+export const outstanding = orders =>
+  orders.filter(o => !o.paid).reduce((sum, o) => sum + o.amountCents, 0);
+
+export function groupOrders(orders, today) {
+  const sorted = [...orders].sort((a, b) =>
+    a.day.localeCompare(b.day) || a.createdAt.localeCompare(b.createdAt));
+  const open = sorted.filter(o => !o.delivered);
+  const group = (title, list) =>
+    ({ title, orders: list, boxes: list.reduce((sum, o) => sum + o.boxes, 0) });
+
+  const groups = [group('Te laat', open.filter(o => o.day < today))];
+  for (const day of new Set(open.map(o => o.day).filter(d => d >= today))) {
+    groups.push(group(dayLabel(day, today), open.filter(o => o.day === day)));
+  }
+  groups.push(group('Geleverd, nog niet betaald', sorted.filter(o => o.delivered && !o.paid)));
+
+  return {
+    groups: groups.filter(g => g.orders.length),
+    done: sorted.filter(o => o.delivered && o.paid).reverse(),
+  };
+}
+
+export function sortPeople(people, orders) {
+  const latest = {};
+  for (const o of orders) {
+    if (o.createdAt > (latest[o.personId] ?? '')) latest[o.personId] = o.createdAt;
+  }
+  return people.filter(p => !p.hidden).sort((a, b) =>
+    (latest[b.id] ?? '').localeCompare(latest[a.id] ?? '') || a.name.localeCompare(b.name, 'nl'));
+}
+
+export const findByName = (people, name) =>
+  people.find(p => p.name.toLowerCase() === name.trim().toLowerCase());
+
+export const backupDue = ({ orders, lastBackup }, today) =>
+  orders.length > 0 && (!lastBackup || addDays(lastBackup, WARN_DAYS) < today);

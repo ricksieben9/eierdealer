@@ -1,0 +1,460 @@
+import {
+  MAX_BOXES, toDay, isWorkday, nextWorkday, dayOptions, dayLabel, formatEuro, parseEuro, formatBoxes,
+  extractUrl, linkFor, expiringLinks, outstanding, groupOrders, sortPeople, findByName, backupDue,
+} from './logic.js';
+import { load, save, toBackup, parseBackup } from './storage.js';
+import { qrcode } from './vendor/qrcode.js';
+
+const TOP_NAMES = 9;
+
+const app = document.querySelector('#app');
+let state = load(localStorage);
+let view = { name: 'home' };
+let renderedDay;
+
+const today = () => toDay(new Date());
+const esc = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const personName = id => state.people.find(p => p.id === id).name;
+const findOrder = id => state.orders.find(o => o.id === id);
+
+function render() {
+  const { scrollY } = window;
+  renderedDay = today();
+  app.innerHTML = { home, order: orderForm, qr, settings }[view.name]();
+  window.scrollTo(0, scrollY);
+}
+
+function go(name, props = {}) {
+  view = { name, ...props };
+  render();
+  window.scrollTo(0, 0);
+}
+
+function commit() {
+  save(localStorage, state);
+  render();
+}
+
+// ---------- Bestellingen ----------
+
+function home() {
+  const { groups, done } = groupOrders(state.orders, today());
+  const expiring = expiringLinks(state, today());
+  return `
+    <header class="bar">
+      <h1>Bestellingen</h1>
+      <button class="link" data-action="settings">Instellingen</button>
+    </header>
+    <main class="with-footer">
+      <p class="total">Openstaand: <strong>${formatEuro(outstanding(state.orders))}</strong></p>
+      ${expiring.length ? `<button class="notice" data-action="settings">
+        Betaallink verloopt binnenkort of is verlopen: ${expiring.map(formatEuro).join(', ')}</button>` : ''}
+      ${backupDue(state, today()) ? `<button class="notice" data-action="backup">
+        Tijd voor een back-up. Tik om die nu te maken.</button>` : ''}
+      ${groups.map(g => `
+        <section>
+          <h2 class="${g.title === 'Te laat' ? 'late' : ''}">${g.title}<span>${formatBoxes(g.boxes)}</span></h2>
+          ${g.orders.map(orderRow).join('')}
+        </section>`).join('')}
+      ${groups.length ? '' : '<p class="empty">Geen open bestellingen.<br>Tik op + om er een toe te voegen.</p>'}
+      ${done.length ? `
+        <details ${view.doneOpen ? 'open' : ''}>
+          <summary>Afgerond (${done.length})</summary>
+          ${done.map(orderRow).join('')}
+        </details>` : ''}
+    </main>
+    <footer><button class="primary add" data-action="new" aria-label="Nieuwe bestelling">+</button></footer>`;
+}
+
+function orderRow(o) {
+  const showDay = o.delivered || o.day < today();
+  return `
+    <article>
+      <button class="order" data-action="edit" data-id="${esc(o.id)}">
+        <span class="name">${esc(personName(o.personId))}</span>
+        <span class="amount">${formatEuro(o.amountCents)}</span>
+        <span class="detail">${formatBoxes(o.boxes)}${showDay ? ` · ${dayLabel(o.day, today(), true)}` : ''}</span>
+      </button>
+      <div class="actions">
+        ${toggle('Betaald', o.paid, 'paid', o.id)}
+        ${toggle('Geleverd', o.delivered, 'delivered', o.id)}
+        ${o.paid ? '' : `<button data-action="qr" data-id="${esc(o.id)}">QR</button>`}
+      </div>
+    </article>`;
+}
+
+const toggle = (label, on, action, id) =>
+  `<button class="toggle" data-action="${action}" data-id="${esc(id)}" aria-pressed="${on}">${on ? '✓ ' : ''}${label}</button>`;
+
+// ---------- Bestelling toevoegen of wijzigen ----------
+
+function newOrder() {
+  go('order', {
+    query: '', unit: state.priceCents,
+    draft: { personId: null, boxes: 1, day: nextWorkday(today()), paid: false },
+  });
+}
+
+function editOrder(id) {
+  const { personId, boxes, day, paid, amountCents } = findOrder(id);
+  go('order', { id, query: '', unit: amountCents / boxes, draft: { personId, boxes, day, paid } });
+}
+
+const choice = (label, selected, action, value) =>
+  `<button data-action="${action}" data-value="${esc(value)}" aria-pressed="${selected}">${esc(label)}</button>`;
+
+function names() {
+  const { draft, query, showAll } = view;
+  const people = sortPeople(state.people, state.orders);
+  const text = query.trim().toLowerCase();
+  let shown = people.filter(p => p.name.toLowerCase().includes(text));
+  const more = !text && !showAll && shown.length > TOP_NAMES;
+  if (more) shown = shown.slice(0, TOP_NAMES);
+  const selected = state.people.find(p => p.id === draft.personId);
+  if (selected && !shown.includes(selected)) shown.unshift(selected);
+  return shown.map(p => choice(p.name, p === selected, 'person', p.id)).join('')
+    + (more ? `<button class="link" data-action="show-all">Alle ${people.length} namen</button>` : '')
+    + (text && !people.some(p => p.name.toLowerCase() === text)
+      ? `<button class="new-name" data-action="add-name">"${esc(query.trim())}" toevoegen</button>` : '');
+}
+
+function orderForm() {
+  const { id, draft, query, unit } = view;
+  const days = dayOptions(today());
+  const other = !days.includes(draft.day);
+  return `
+    <header class="bar">
+      <h1>${id ? 'Bestelling wijzigen' : 'Nieuwe bestelling'}</h1>
+      <button class="link" data-action="home">Annuleren</button>
+    </header>
+    <main class="with-footer">
+      <h2>Wie?</h2>
+      <input type="text" id="query" value="${esc(query)}" placeholder="Zoek of voeg een naam toe" aria-label="Zoek of voeg een naam toe"
+        autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="done">
+      <div class="names" id="names">${names()}</div>
+
+      <h2>Hoeveel dozen?<span>${formatEuro(unit * draft.boxes)}</span></h2>
+      <div class="grid five">
+        ${Array.from({ length: MAX_BOXES }, (_, i) => choice(i + 1, draft.boxes === i + 1, 'boxes', i + 1)).join('')}
+      </div>
+
+      <h2>Wanneer?</h2>
+      <div class="grid three">
+        ${days.map(d => choice(dayLabel(d, today(), true), d === draft.day, 'day', d)).join('')}
+      </div>
+      <label class="field">Andere datum
+        <input type="date" id="other-day" value="${other ? draft.day : ''}">
+      </label>
+      <p class="error" id="day-error" role="alert"></p>
+
+      <h2>Betaald?</h2>
+      <div class="grid two">
+        ${choice('Nog niet', !draft.paid, 'set-paid', '')}
+        ${choice('Betaald', draft.paid, 'set-paid', '1')}
+      </div>
+      ${id ? '<button class="danger" data-action="delete">Bestelling verwijderen</button>' : ''}
+    </main>
+    <footer>
+      ${draft.paid ? '' : `<button data-action="save-qr" ${draft.personId ? '' : 'disabled'}>Opslaan en QR tonen</button>`}
+      <button class="primary" data-action="save" ${draft.personId ? '' : 'disabled'}>Opslaan</button>
+    </footer>`;
+}
+
+function setDraft(change) {
+  Object.assign(view.draft, change);
+  render();
+}
+
+// Voegt een naam toe, of haalt een verborgen naam terug.
+function addPerson(name) {
+  let person = findByName(state.people, name);
+  if (person) person.hidden = false;
+  else state.people.push(person = { id: crypto.randomUUID(), name: name.trim(), hidden: false });
+  save(localStorage, state);
+  return person;
+}
+
+function selectPerson(personId) {
+  view.query = '';
+  setDraft({ personId });
+}
+
+function addName() {
+  selectPerson(addPerson(view.query).id);
+}
+
+// Enter kiest de enige overgebleven naam, of voegt een onbekende naam toe.
+function submitQuery() {
+  const text = view.query.trim().toLowerCase();
+  if (!text) return;
+  const matches = sortPeople(state.people, state.orders).filter(p => p.name.toLowerCase().includes(text));
+  const match = findByName(matches, text) ?? (matches.length === 1 ? matches[0] : null);
+  if (match) selectPerson(match.id);
+  else if (!matches.length) addName();
+}
+
+function saveOrder() {
+  const fields = { ...view.draft, amountCents: view.unit * view.draft.boxes };
+  let order = findOrder(view.id);
+  if (order) Object.assign(order, fields);
+  else {
+    order = { id: crypto.randomUUID(), ...fields, delivered: false, createdAt: new Date().toISOString() };
+    state.orders.push(order);
+  }
+  save(localStorage, state);
+  return order;
+}
+
+function deleteOrder() {
+  if (!confirm('Deze bestelling verwijderen?')) return;
+  state.orders = state.orders.filter(o => o.id !== view.id);
+  save(localStorage, state);
+  go('home');
+}
+
+// ---------- QR ----------
+
+function qrSvg(url) {
+  const code = qrcode(0, 'M');
+  code.addData(url);
+  code.make();
+  return code.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
+}
+
+function qr() {
+  const order = findOrder(view.id);
+  const amount = order?.amountCents ?? view.amount;
+  const link = linkFor(state.links, amount, today());
+  const problem = {
+    missing: `Nog geen betaallink voor ${formatEuro(amount)}`,
+    expired: `De betaallink voor ${formatEuro(amount)} is verlopen`,
+  }[link.status];
+  return `
+    <main class="qr">
+      <h1>${order ? esc(personName(order.personId)) : 'Test QR'}</h1>
+      <p>${order ? `${formatBoxes(order.boxes)} · ` : ''}<strong>${formatEuro(amount)}</strong></p>
+      ${problem ? `
+        <div class="problem">
+          <p>${problem}</p>
+          <button data-action="settings">${link.status === 'missing' ? 'Link toevoegen' : 'Link bijwerken'}</button>
+        </div>` : `<div class="code" role="img" aria-label="QR-code om te betalen">${qrSvg(link.url)}</div>`}
+      <div class="grid ${order ? 'two' : ''}">
+        <button data-action="${order ? 'home' : 'settings'}">Sluiten</button>
+        ${order ? '<button class="primary" data-action="qr-paid">Betaald</button>' : ''}
+      </div>
+    </main>`;
+}
+
+// ---------- Instellingen ----------
+
+function settings() {
+  const people = [...state.people].sort((a, b) => a.hidden - b.hidden || a.name.localeCompare(b.name, 'nl'));
+  return `
+    <header class="bar">
+      <h1>Instellingen</h1>
+      <button class="link" data-action="home">Klaar</button>
+    </header>
+    <main>
+      <h2>Betaallinks</h2>
+      <p class="hint">Plak per bedrag de link van je betaalverzoek. Een heel bericht plakken mag ook.</p>
+      ${Array.from({ length: MAX_BOXES }, (_, i) => linkRow(i + 1)).join('')}
+
+      <h2>Prijs per doos</h2>
+      <input type="text" id="price" inputmode="decimal" aria-label="Prijs per doos in euro" value="${(state.priceCents / 100).toFixed(2).replace('.', ',')}">
+      <p class="error" id="price-error" role="alert"></p>
+      <p class="hint">Bij een nieuwe prijs heb je nieuwe betaallinks nodig. Bestaande bestellingen houden hun oude bedrag.</p>
+
+      <h2>Namen</h2>
+      <form class="row" id="add-person">
+        <input type="text" id="new-person" placeholder="Nieuwe naam" aria-label="Nieuwe naam" autocomplete="off" autocorrect="off" autocapitalize="words">
+        <button>Toevoegen</button>
+      </form>
+      ${people.map(p => `
+        <div class="row ${p.hidden ? 'hidden-name' : ''}">
+          <input type="text" data-rename="${esc(p.id)}" value="${esc(p.name)}" aria-label="Naam wijzigen" autocomplete="off" autocorrect="off">
+          <button data-action="hide" data-id="${esc(p.id)}">${p.hidden ? 'Tonen' : 'Verbergen'}</button>
+        </div>`).join('')}
+
+      <h2>Back-up</h2>
+      <p class="hint">${state.lastBackup ? `Laatste back-up: ${dayLabel(state.lastBackup, today()).toLowerCase()}.` : 'Nog geen back-up gemaakt.'}
+        Kies na het tikken voor Bewaar in Bestanden. De back-up bevat namen en betaallinks.</p>
+      <div class="grid two">
+        <button class="primary" data-action="backup">Back-up maken</button>
+        <button data-action="restore">Back-up terugzetten</button>
+      </div>
+      <input type="file" id="restore-file" accept=".json,application/json" hidden>
+    </main>`;
+}
+
+function linkRow(boxes) {
+  const amount = boxes * state.priceCents;
+  const link = state.links[amount];
+  return `
+    <div class="payment" data-amount="${amount}">
+      <h3>${formatBoxes(boxes)}<span>${formatEuro(amount)}</span></h3>
+      <input type="text" inputmode="url" data-field="url" value="${esc(link?.url ?? '')}" placeholder="Plak hier de link"
+        aria-label="Betaallink voor ${formatEuro(amount)}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+      <div class="row">
+        <label class="field">Geldig tot
+          <input type="date" data-field="validUntil" value="${link?.validUntil ?? ''}" ${link ? '' : 'disabled'}>
+        </label>
+        <button data-action="test-qr" ${link ? '' : 'disabled'}>Test QR</button>
+      </div>
+      <p class="error" role="alert"></p>
+    </div>`;
+}
+
+// Past alleen deze rij aan, zodat een tik op het volgende veld niet verloren gaat.
+function setLink(row, text) {
+  const { amount } = row.dataset;
+  const input = row.querySelector('[data-field=url]');
+  const url = extractUrl(text);
+  const duplicate = url && Object.keys(state.links).find(a => a !== amount && state.links[a].url === url);
+  let error = '';
+  if (!text.trim()) delete state.links[amount];
+  else if (!url) error = 'Geen geldige link gevonden. Een link begint met https://';
+  else if (duplicate) error = `Deze link hoort al bij ${formatEuro(Number(duplicate))}.`;
+  else state.links[amount] = { url, validUntil: state.links[amount]?.validUntil ?? null };
+  save(localStorage, state);
+
+  const link = state.links[amount];
+  input.value = link?.url ?? '';
+  row.querySelector('.error').textContent = error;
+  const date = row.querySelector('[data-field=validUntil]');
+  date.value = link?.validUntil ?? '';
+  date.disabled = row.querySelector('button').disabled = !link;
+}
+
+function renamePerson(input) {
+  const person = state.people.find(p => p.id === input.dataset.rename);
+  const name = input.value.trim();
+  const existing = findByName(state.people, name);
+  if (name && (!existing || existing === person)) person.name = name;
+  else if (name) alert(`De naam "${name}" bestaat al.`);
+  input.value = person.name;
+  save(localStorage, state);
+}
+
+function setPrice(input) {
+  const cents = parseEuro(input.value);
+  if (cents) {
+    state.priceCents = cents;
+    commit();
+  } else {
+    document.querySelector('#price-error').textContent = 'Vul een bedrag in, bijvoorbeeld 2,30.';
+  }
+}
+
+async function makeBackup() {
+  const file = new File([toBackup(state)], `eierdealer-${today()}.json`, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+    } catch (error) {
+      if (error.name !== 'AbortError') alert('De back-up is niet gelukt. Probeer het opnieuw.');
+      return;
+    }
+  } else {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = file.name;
+    a.click();
+  }
+  state.lastBackup = today();
+  commit();
+}
+
+async function restoreBackup(input) {
+  const backup = parseBackup(await input.files[0].text());
+  input.value = '';
+  if (!backup) {
+    alert('Dit is geen geldige back-up van Eierdealer. Er is niets veranderd.');
+  } else if (confirm(`Deze back-up bevat ${backup.people.length} namen en ${backup.orders.length} bestellingen. Alles wat nu in de app staat wordt vervangen. Doorgaan?`)) {
+    state = backup;
+    commit();
+  }
+}
+
+// ---------- Tikken en typen ----------
+
+const actions = {
+  home: () => go('home'),
+  settings: () => go('settings'),
+  new: newOrder,
+  edit: ({ id }) => editOrder(id),
+  paid: ({ id }) => { const o = findOrder(id); o.paid = !o.paid; commit(); },
+  delivered: ({ id }) => { const o = findOrder(id); o.delivered = !o.delivered; commit(); },
+  qr: ({ id }) => go('qr', { id }),
+  'qr-paid': () => { findOrder(view.id).paid = true; save(localStorage, state); go('home'); },
+  'test-qr': (_, button) => go('qr', { amount: Number(button.closest('.payment').dataset.amount) }),
+  person: ({ value }) => selectPerson(value),
+  'show-all': () => { view.showAll = true; render(); },
+  'add-name': addName,
+  boxes: ({ value }) => setDraft({ boxes: Number(value) }),
+  day: ({ value }) => setDraft({ day: value }),
+  'set-paid': ({ value }) => setDraft({ paid: Boolean(value) }),
+  save: () => { saveOrder(); go('home'); },
+  'save-qr': () => go('qr', { id: saveOrder().id }),
+  delete: deleteOrder,
+  hide: ({ id }) => { const p = state.people.find(x => x.id === id); p.hidden = !p.hidden; commit(); },
+  backup: makeBackup,
+  restore: () => document.querySelector('#restore-file').click(),
+};
+
+app.addEventListener('click', event => {
+  const button = event.target.closest('[data-action]');
+  if (button) actions[button.dataset.action](button.dataset, button);
+});
+
+app.addEventListener('input', event => {
+  if (event.target.id !== 'query') return;
+  view.query = event.target.value;
+  document.querySelector('#names').innerHTML = names();
+});
+
+app.addEventListener('keydown', event => {
+  if (event.target.id === 'query' && event.key === 'Enter') submitQuery();
+});
+
+app.addEventListener('change', ({ target }) => {
+  if (target.id === 'other-day' && target.value) {
+    if (isWorkday(target.value)) setDraft({ day: target.value });
+    else {
+      target.value = '';
+      document.querySelector('#day-error').textContent = 'Kies een dag van maandag tot en met vrijdag.';
+    }
+  }
+  if (target.id === 'price') setPrice(target);
+  if (target.id === 'restore-file' && target.files.length) restoreBackup(target);
+  if (target.dataset.rename) renamePerson(target);
+  if (target.dataset.field === 'url') setLink(target.closest('.payment'), target.value);
+  if (target.dataset.field === 'validUntil') {
+    state.links[target.closest('.payment').dataset.amount].validUntil = target.value || null;
+    save(localStorage, state);
+  }
+});
+
+// Een tekstveld plakt regels aan elkaar, dus lees het geplakte bericht zelf uit.
+app.addEventListener('paste', event => {
+  if (event.target.dataset.field !== 'url') return;
+  event.preventDefault();
+  setLink(event.target.closest('.payment'), event.clipboardData.getData('text'));
+});
+
+app.addEventListener('submit', event => {
+  event.preventDefault();
+  const name = document.querySelector('#new-person').value;
+  if (!name.trim()) return;
+  addPerson(name);
+  render();
+});
+
+app.addEventListener('toggle', event => { view.doneOpen = event.target.open; }, true);
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && renderedDay !== today()) render();
+});
+
+render();
+navigator.storage?.persist?.();
+navigator.serviceWorker?.register('./sw.js');
