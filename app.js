@@ -1,6 +1,6 @@
 import {
-  MAX_BOXES, toDay, isWorkday, nextWorkday, dayOptions, dayLabel, formatEuro, parseEuro, formatBoxes,
-  extractUrl, linkFor, expiringLinks, outstanding, groupOrders, sortPeople, findByName, backupDue,
+  MAX_BOXES, toDay, isWorkday, nextWorkday, dayOptions, dayLabel, dateLabel, formatEuro, parseEuro, formatBoxes,
+  extractUrl, linkFor, linkAmounts, expiringLinks, groupOrders, sortPeople, findByName, backupDue,
 } from './logic.js';
 import { load, save, toBackup, parseBackup } from './storage.js';
 import { qrcode } from './vendor/qrcode.js';
@@ -20,7 +20,7 @@ const findOrder = id => state.orders.find(o => o.id === id);
 function render() {
   const { scrollY } = window;
   renderedDay = today();
-  app.innerHTML = { home, order: orderForm, qr, settings }[view.name]();
+  app.innerHTML = { home, order: orderForm, qr, settings, links }[view.name]();
   window.scrollTo(0, scrollY);
 }
 
@@ -43,11 +43,14 @@ function home() {
   return `
     <header class="bar">
       <h1>Bestellingen</h1>
-      <button class="link" data-action="settings">Instellingen</button>
+      <button class="link" data-action="settings" aria-label="Instellingen">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" aria-hidden="true">
+          <circle cx="12" cy="12" r="5.5" stroke-width="2.5"/><circle cx="12" cy="12" r="8.5" stroke-width="3" stroke-dasharray="3.34"/>
+        </svg>
+      </button>
     </header>
     <main class="with-footer">
-      <p class="total">Openstaand: <strong>${formatEuro(outstanding(state.orders))}</strong></p>
-      ${expiring.length ? `<button class="notice" data-action="settings">
+      ${expiring.length ? `<button class="notice" data-action="links">
         Betaallink verloopt binnenkort of is verlopen: ${expiring.map(formatEuro).join(', ')}</button>` : ''}
       ${backupDue(state, today()) ? `<button class="notice" data-action="backup">
         Tijd voor een back-up. Tik om die nu te maken.</button>` : ''}
@@ -56,14 +59,14 @@ function home() {
           <h2 class="${g.title === 'Te laat' ? 'late' : ''}">${g.title}<span>${formatBoxes(g.boxes)}</span></h2>
           ${g.orders.map(orderRow).join('')}
         </section>`).join('')}
-      ${groups.length ? '' : '<p class="empty">Geen open bestellingen.<br>Tik op + om er een toe te voegen.</p>'}
+      ${groups.length ? '' : '<p class="empty">Geen open bestellingen.<br>Tik op + Bestelling om te beginnen.</p>'}
       ${done.length ? `
-        <details ${view.doneOpen ? 'open' : ''}>
+        <details class="done" ${view.doneOpen ? 'open' : ''}>
           <summary>Afgerond (${done.length})</summary>
           ${done.map(orderRow).join('')}
         </details>` : ''}
     </main>
-    <footer><button class="primary add" data-action="new" aria-label="Nieuwe bestelling">+</button></footer>`;
+    <footer><button class="primary" data-action="new">+ Bestelling</button></footer>`;
 }
 
 function orderRow(o) {
@@ -71,9 +74,9 @@ function orderRow(o) {
   return `
     <article>
       <button class="order" data-action="edit" data-id="${esc(o.id)}">
-        <span class="name">${esc(personName(o.personId))}</span>
+        <span class="egg" role="img" aria-label="${formatBoxes(o.boxes)}">${o.boxes}</span>
+        <span class="name">${esc(personName(o.personId))}${showDay ? `<small>${dayLabel(o.day, today(), true)}</small>` : ''}</span>
         <span class="amount">${formatEuro(o.amountCents)}</span>
-        <span class="detail">${formatBoxes(o.boxes)}${showDay ? ` · ${dayLabel(o.day, today(), true)}` : ''}</span>
       </button>
       <div class="actions">
         ${toggle('Betaald', o.paid, 'paid', o.id)}
@@ -236,10 +239,10 @@ function qr() {
       ${problem ? `
         <div class="problem">
           <p>${problem}</p>
-          <button data-action="settings">${link.status === 'missing' ? 'Link toevoegen' : 'Link bijwerken'}</button>
+          <button data-action="links" data-amount="${amount}">${link.status === 'missing' ? 'Link toevoegen' : 'Link bijwerken'}</button>
         </div>` : `<div class="code" role="img" aria-label="QR-code om te betalen">${qrSvg(link.url)}</div>`}
       <div class="grid ${order ? 'two' : ''}">
-        <button data-action="${order ? 'home' : 'settings'}">Sluiten</button>
+        <button data-action="${order ? 'home' : 'links'}" data-amount="${amount}">Sluiten</button>
         ${order ? '<button class="primary" data-action="qr-paid">Betaald</button>' : ''}
       </div>
     </main>`;
@@ -248,6 +251,7 @@ function qr() {
 // ---------- Instellingen ----------
 
 function settings() {
+  const ready = linkAmounts(state).slice(0, MAX_BOXES).filter(a => state.links[a]).length;
   const people = [...state.people].sort((a, b) => a.hidden - b.hidden || a.name.localeCompare(b.name, 'nl'));
   return `
     <header class="bar">
@@ -255,15 +259,6 @@ function settings() {
       <button class="link" data-action="home">Klaar</button>
     </header>
     <main>
-      <h2>Betaallinks</h2>
-      <p class="hint">Plak per bedrag de link van je betaalverzoek. Een heel bericht plakken mag ook.</p>
-      ${Array.from({ length: MAX_BOXES }, (_, i) => linkRow(i + 1)).join('')}
-
-      <h2>Prijs per doos</h2>
-      <input type="text" id="price" inputmode="decimal" aria-label="Prijs per doos in euro" value="${(state.priceCents / 100).toFixed(2).replace('.', ',')}">
-      <p class="error" id="price-error" role="alert"></p>
-      <p class="hint">Bij een nieuwe prijs heb je nieuwe betaallinks nodig. Bestaande bestellingen houden hun oude bedrag.</p>
-
       <h2>Namen</h2>
       <form class="row" id="add-person">
         <input type="text" id="new-person" placeholder="Nieuwe naam" aria-label="Nieuwe naam" autocomplete="off" autocorrect="off" autocapitalize="words">
@@ -274,6 +269,14 @@ function settings() {
           <input type="text" data-rename="${esc(p.id)}" value="${esc(p.name)}" aria-label="Naam wijzigen" autocomplete="off" autocorrect="off">
           <button data-action="hide" data-id="${esc(p.id)}">${p.hidden ? 'Tonen' : 'Verbergen'}</button>
         </div>`).join('')}
+
+      <h2>Betalen</h2>
+      <button class="nav" data-action="links">Betaallinks<span>${ready} van ${MAX_BOXES} ingesteld ›</span></button>
+      <label class="field price">Prijs per doos
+        <input type="text" id="price" inputmode="decimal" value="${(state.priceCents / 100).toFixed(2).replace('.', ',')}">
+      </label>
+      <p class="error" id="price-error" role="alert"></p>
+      <p class="hint">Bij een nieuwe prijs heb je nieuwe betaallinks nodig. Bestaande bestellingen houden hun oude bedrag.</p>
 
       <h2>Back-up</h2>
       <p class="hint">${state.lastBackup ? `Laatste back-up: ${dayLabel(state.lastBackup, today()).toLowerCase()}.` : 'Nog geen back-up gemaakt.'}
@@ -286,12 +289,36 @@ function settings() {
     </main>`;
 }
 
-function linkRow(boxes) {
-  const amount = boxes * state.priceCents;
+// ---------- Betaallinks ----------
+
+function links() {
+  return `
+    <header class="bar">
+      <h1>Betaallinks</h1>
+      <button class="link" data-action="settings">Klaar</button>
+    </header>
+    <main>
+      <p class="hint">Tik op een bedrag en plak de link van je betaalverzoek. Een heel bericht plakken mag ook.</p>
+      ${linkAmounts(state).map(linkRow).join('')}
+    </main>`;
+}
+
+function linkStatus(amount) {
+  const { status, validUntil } = linkFor(state.links, amount, today());
+  if (status === 'missing') return 'Geen link';
+  if (status === 'expired') return 'Verlopen';
+  return validUntil ? `Tot ${dateLabel(validUntil)}` : 'Ingesteld';
+}
+
+function linkRow(amount, index) {
   const link = state.links[amount];
   return `
-    <div class="payment" data-amount="${amount}">
-      <h3>${formatBoxes(boxes)}<span>${formatEuro(amount)}</span></h3>
+    <details class="payment" data-amount="${amount}" ${view.amount === amount ? 'open' : ''}>
+      <summary>
+        <span>${index < MAX_BOXES ? formatBoxes(index + 1) : 'Oude prijs'}</span>
+        <strong>${formatEuro(amount)}</strong>
+        <span class="status">${linkStatus(amount)}</span>
+      </summary>
       <input type="text" inputmode="url" data-field="url" value="${esc(link?.url ?? '')}" placeholder="Plak hier de link"
         aria-label="Betaallink voor ${formatEuro(amount)}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
       <div class="row">
@@ -301,7 +328,7 @@ function linkRow(boxes) {
         <button data-action="test-qr" ${link ? '' : 'disabled'}>Test QR</button>
       </div>
       <p class="error" role="alert"></p>
-    </div>`;
+    </details>`;
 }
 
 // Past alleen deze rij aan, zodat een tik op het volgende veld niet verloren gaat.
@@ -323,6 +350,7 @@ function setLink(row, text) {
   const date = row.querySelector('[data-field=validUntil]');
   date.value = link?.validUntil ?? '';
   date.disabled = row.querySelector('button').disabled = !link;
+  row.querySelector('.status').textContent = linkStatus(amount);
 }
 
 function renamePerson(input) {
@@ -380,6 +408,7 @@ async function restoreBackup(input) {
 const actions = {
   home: () => go('home'),
   settings: () => go('settings'),
+  links: ({ amount }) => go('links', { amount: Number(amount) }),
   new: newOrder,
   edit: ({ id }) => editOrder(id),
   paid: ({ id }) => { const o = findOrder(id); o.paid = !o.paid; commit(); },
@@ -429,8 +458,10 @@ app.addEventListener('change', ({ target }) => {
   if (target.dataset.rename) renamePerson(target);
   if (target.dataset.field === 'url') setLink(target.closest('.payment'), target.value);
   if (target.dataset.field === 'validUntil') {
-    state.links[target.closest('.payment').dataset.amount].validUntil = target.value || null;
+    const row = target.closest('.payment');
+    state.links[row.dataset.amount].validUntil = target.value || null;
     save(localStorage, state);
+    row.querySelector('.status').textContent = linkStatus(row.dataset.amount);
   }
 });
 
@@ -449,7 +480,9 @@ app.addEventListener('submit', event => {
   render();
 });
 
-app.addEventListener('toggle', event => { view.doneOpen = event.target.open; }, true);
+app.addEventListener('toggle', event => {
+  if (event.target.className === 'done') view.doneOpen = event.target.open;
+}, true);
 
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && renderedDay !== today()) render();

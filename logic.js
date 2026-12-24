@@ -40,6 +40,9 @@ export function dayLabel(day, today, short = false) {
   return text[0].toUpperCase() + text.slice(1);
 }
 
+export const dateLabel = day =>
+  toDate(day).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
+
 export const formatEuro = cents =>
   (cents / 100).toLocaleString('nl-NL', { style: 'currency', currency: 'EUR' });
 
@@ -68,18 +71,20 @@ export function linkFor(links, amountCents, today) {
   return { ...link, status: expired ? 'expired' : 'ok' };
 }
 
-// Alleen bedragen die nog gebruikt kunnen worden: de huidige prijs en onbetaalde bestellingen.
-export function expiringLinks({ links, orders, priceCents }, today) {
-  const amounts = new Set(orders.filter(o => !o.paid).map(o => o.amountCents));
-  for (let n = 1; n <= MAX_BOXES; n++) amounts.add(n * priceCents);
-  const limit = addDays(today, WARN_DAYS);
-  return [...amounts]
-    .filter(a => links[a]?.validUntil && links[a].validUntil <= limit)
-    .sort((a, b) => a - b);
+// Bedragen waarvoor een link nodig is: de huidige prijs, daarna onbetaalde bestellingen met een oude prijs.
+export function linkAmounts({ orders, priceCents }) {
+  const current = Array.from({ length: MAX_BOXES }, (_, i) => (i + 1) * priceCents);
+  const unpaid = orders.filter(o => !o.paid).map(o => o.amountCents).sort((a, b) => a - b);
+  return [...new Set([...current, ...unpaid])];
 }
 
-export const outstanding = orders =>
-  orders.filter(o => !o.paid).reduce((sum, o) => sum + o.amountCents, 0);
+export function expiringLinks(state, today) {
+  const limit = addDays(today, WARN_DAYS);
+  return linkAmounts(state).filter(a => {
+    const until = state.links[a]?.validUntil;
+    return until && until <= limit;
+  });
+}
 
 export function groupOrders(orders, today) {
   const sorted = [...orders].sort((a, b) =>

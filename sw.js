@@ -1,5 +1,5 @@
 // Verhoog het nummer bij elke wijziging, anders krijgt de iPhone de nieuwe versie niet.
-const CACHE = 'eierdealer-1';
+const CACHE = 'eierdealer-2';
 
 const FILES = [
   './',
