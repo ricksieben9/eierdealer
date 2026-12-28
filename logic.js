@@ -108,6 +108,18 @@ export function groupOrders(orders, today) {
 
 export const sortPeople = people => [...people].sort((a, b) => a.name.localeCompare(b.name, 'nl'));
 
+// Wat er voor vandaag en morgen klaar moet staan. 'ready' bewaart per dag hoeveel dozen je hebt bevestigd;
+// komen er daarna dozen bij, dan is 'extra' weer groter dan nul.
+export function toPrepare({ orders, ready }, today) {
+  return [today, addDays(today, 1)].map(day => {
+    const all = orders.filter(o => o.day === day);
+    const open = all.filter(o => !o.delivered);
+    const sum = list => list.reduce((total, o) => total + o.boxes, 0);
+    const confirmed = ready[day] ?? 0;
+    return { day, total: sum(all), boxes: sum(open), count: open.length, confirmed, extra: Math.max(0, sum(all) - confirmed) };
+  }).filter(p => p.count);
+}
+
 // Wie de laatste 12 maanden de meeste geleverde eieren had. Een gelijk aantal geeft dezelfde plaats.
 export function ranking({ people, orders }, today) {
   const yearAgo = `${today.slice(0, 4) - 1}${today.slice(4)}`;

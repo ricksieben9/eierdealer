@@ -1,11 +1,11 @@
 const KEY = 'eierdealer';
 
 export const emptyState = () =>
-  ({ version: 1, priceCents: 230, lastBackup: null, people: [], orders: [], links: {} });
+  ({ version: 1, priceCents: 230, lastBackup: null, people: [], orders: [], links: {}, ready: {} });
 
 export function load(storage) {
   const raw = storage.getItem(KEY);
-  return raw ? JSON.parse(raw) : emptyState();
+  return { ...emptyState(), ...(raw && JSON.parse(raw)) };
 }
 
 export const save = (storage, state) => storage.setItem(KEY, JSON.stringify(state));
@@ -22,6 +22,7 @@ function isValid(s) {
   if (s.lastBackup !== null && !isDay(s.lastBackup)) return false;
   if (!Array.isArray(s.people) || !Array.isArray(s.orders)) return false;
   if (!s.links || typeof s.links !== 'object') return false;
+  if (s.ready !== undefined && !Object.entries(s.ready ?? { x: 0 }).every(([day, n]) => isDay(day) && isCents(n))) return false;
   const ids = new Set(s.people.map(p => p?.id));
   return s.people.every(p => isText(p?.id) && isText(p.name) && isBool(p.hidden))
     && s.orders.every(o => isText(o?.id) && ids.has(o.personId) && isCents(o.boxes)
@@ -36,7 +37,7 @@ function isValid(s) {
 export function parseBackup(text) {
   try {
     const state = JSON.parse(text);
-    return isValid(state) ? state : null;
+    return isValid(state) ? { ...emptyState(), ...state } : null;
   } catch {
     return null;
   }

@@ -1,6 +1,6 @@
 import {
   MAX_BOXES, toDay, isWorkday, nextWorkday, dayOptions, dayLabel, dateLabel, formatEuro, parseEuro, formatBoxes,
-  extractUrl, linkFor, linkAmounts, expiringLinks, groupOrders, sortPeople, ranking, findByName, backupDue,
+  extractUrl, linkFor, linkAmounts, expiringLinks, groupOrders, toPrepare, sortPeople, ranking, findByName, backupDue,
 } from './logic.js';
 import { load, save, toBackup, parseBackup } from './storage.js';
 import { DEALER, HAND, PODIUM_EGGS, QR_EGG } from './eggs.js';
@@ -9,6 +9,7 @@ import { qrcode } from './vendor/qrcode.js';
 const DAY_ERROR = 'Kies een dag van maandag tot en met vrijdag.';
 
 const UNDO_MS = 5000;
+const ASK_FROM_HOUR = 19;
 const SWIPE_WIDTH = 104;
 
 const app = document.querySelector('#app');
@@ -16,6 +17,7 @@ const toast = document.querySelector('#toast');
 let state = load(localStorage);
 let view = { name: 'home' };
 let renderedDay;
+const folds = new Map(); // welke groepen open of dicht zijn, tot de app opnieuw start
 
 const today = () => toDay(new Date());
 const esc = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -26,7 +28,7 @@ const findOrder = id => state.orders.find(o => o.id === id);
 function render() {
   const { scrollY } = window;
   renderedDay = today();
-  app.innerHTML = { home, order: orderForm, qr, settings, people: peoplePage, links, ranking: rankingPage }[view.name]();
+  app.innerHTML = { home, question, order: orderForm, qr, settings, people: peoplePage, links, ranking: rankingPage }[view.name]();
   window.scrollTo(0, scrollY);
 }
 
@@ -47,6 +49,7 @@ function commit() {
 function home() {
   const { groups, done } = groupOrders(state.orders, today());
   const expiring = expiringLinks(state, today());
+  const prepare = toPrepare(state, today());
   return `
     <header class="bar">
       <h1>Bestellingen</h1>
@@ -62,23 +65,73 @@ function home() {
       </button>
     </header>
     <main class="with-footer">
+      ${prepare.map(prepareCard).join('')}
       ${expiring.length ? `<button class="notice" data-action="links">
         Betaallink verloopt binnenkort of is verlopen: ${expiring.map(formatEuro).join(', ')}</button>` : ''}
       ${backupDue(state, today()) ? `<button class="notice" data-action="backup">
         Tijd voor een back-up. Tik om die nu te maken.</button>` : ''}
-      ${groups.map(g => `
-        <section>
-          <h2 class="${g.title === 'Te laat' ? 'late' : ''}">${g.title}<span>${formatBoxes(g.boxes)}</span></h2>
-          ${g.orders.map(orderRow).join('')}
-        </section>`).join('')}
+      ${groups.map(g => fold(g.title, true, g.orders.length, g.orders.map(orderRow).join(''), formatBoxes(g.boxes))).join('')}
       ${groups.length ? '' : '<p class="empty">Geen open bestellingen.<br>Tik op + Bestelling om te beginnen.</p>'}
-      ${done.length ? `
-        <details class="done" ${view.doneOpen ? 'open' : ''}>
-          <summary>Afgerond (${done.length})</summary>
-          ${done.map(orderRow).join('')}
-        </details>` : ''}
+      ${done.length ? fold('Afgerond', false, done.length, done.map(orderRow).join('')) : ''}
     </main>
     <footer><button class="primary" data-action="new">+ Bestelling</button></footer>`;
+}
+
+function fold(title, openByDefault, count, content, info = '') {
+  return `
+    <details class="fold" data-title="${title}" ${folds.get(title) ?? openByDefault ? 'open' : ''}>
+      <summary><h2 class="${title === 'Te laat' ? 'late' : ''}">${title} (${count})<span>${info}</span></h2></summary>
+      ${content}
+    </details>`;
+}
+
+// ---------- Eieren klaarzetten ----------
+
+function prepareCard({ day, boxes, count, confirmed, extra }) {
+  const isToday = day === today();
+  if (!extra) {
+    return isToday ? '' : `
+      <div class="ready"><span>✓ ${formatBoxes(boxes)} ${boxes === 1 ? 'staat' : 'staan'} klaar voor morgen</span>
+        <button data-action="not-ready" data-day="${day}">Toch niet</button></div>`;
+  }
+  return `
+    <section class="prepare">
+      <h2>${isToday ? 'Vandaag meenemen' : 'Vandaag klaarzetten, voor morgen'}</h2>
+      <strong>${formatBoxes(boxes)}</strong>
+      <p>${boxes * 10} eieren · ${count} ${count === 1 ? 'bestelling' : 'bestellingen'}</p>
+      ${confirmed ? `<p>Er ${extra === 1 ? 'is' : 'zijn'} ${formatBoxes(extra)} bijgekomen</p>` : ''}
+      <button data-action="ready" data-day="${day}">De eieren staan klaar</button>
+    </section>`;
+}
+
+const forTomorrow = () => toPrepare(state, today()).find(p => p.day !== today() && p.extra);
+
+function question() {
+  const { day, boxes } = forTomorrow();
+  return `
+    <main class="qr">
+      ${DEALER}
+      <div class="sign question">
+        ${HAND}${HAND}
+        <h1>Heb je de eieren al?</h1>
+        <strong>${formatBoxes(boxes)}</strong>
+        <p>voor morgen</p>
+      </div>
+      <button class="primary" data-action="ready" data-day="${day}">Ja, ze staan klaar</button>
+      <button data-action="home">Nog niet</button>
+    </main>`;
+}
+
+// Stelt de vraag bij het openen van de app, maar onderbreekt niet waar je mee bezig was.
+function askIfNeeded() {
+  if (view.name === 'home' && new Date().getHours() >= ASK_FROM_HOUR && forTomorrow()) go('question');
+}
+
+function setReady(day, total) {
+  state.ready = Object.fromEntries(Object.entries(state.ready).filter(([d]) => d >= today() && d !== day));
+  if (total) state.ready[day] = total;
+  save(localStorage, state);
+  go('home');
 }
 
 function orderRow(o) {
@@ -271,6 +324,7 @@ function saveOrder() {
   else {
     order = { id: crypto.randomUUID(), ...fields, delivered: false, createdAt: new Date().toISOString() };
     state.orders.push(order);
+    folds.delete(dayLabel(order.day, today()));
   }
   save(localStorage, state);
   return order;
@@ -401,10 +455,7 @@ function peoplePage() {
       </form>
       ${visiblePeople().map(personRow).join('')}
       ${hidden.length ? `
-        <details class="done" ${view.doneOpen ? 'open' : ''}>
-          <summary>Verborgen namen (${hidden.length})</summary>
-          ${hidden.map(personRow).join('')}
-        </details>` : ''}
+        ${fold('Verborgen namen', false, hidden.length, hidden.map(personRow).join(''))}` : ''}
     </main>`;
 }
 
@@ -537,6 +588,8 @@ const actions = {
   share: shareLink,
   links: ({ amount }) => go('links', { amount: Number(amount) }),
   ranking: () => go('ranking'),
+  ready: ({ day }) => setReady(day, toPrepare(state, today()).find(p => p.day === day)?.total),
+  'not-ready': ({ day }) => setReady(day, 0),
   new: newOrder,
   remove: ({ id }) => removeOrder(id),
   edit: ({ id }) => editOrder(id),
@@ -655,13 +708,16 @@ app.addEventListener('submit', event => {
 });
 
 app.addEventListener('toggle', event => {
-  if (event.target.className === 'done') view.doneOpen = event.target.open;
+  if (event.target.className === 'fold') folds.set(event.target.dataset.title, event.target.open);
 }, true);
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && renderedDay !== today()) render();
+  if (document.hidden) return;
+  if (renderedDay !== today()) view.name === 'question' ? go('home') : render();
+  askIfNeeded();
 });
 
 render();
+askIfNeeded();
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('./sw.js');
