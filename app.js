@@ -1,6 +1,6 @@
 import {
   MAX_BOXES, toDay, isWorkday, nextWorkday, dayOptions, dayLabel, dateLabel, formatEuro, parseEuro, formatBoxes,
-  extractUrl, linkFor, linkAmounts, expiringLinks, groupOrders, toPrepare, sortPeople, ranking, findByName, backupDue,
+  extractUrl, linkFor, linkAmounts, expiringLinks, groupOrders, toPrepare, nothingTomorrow, sortPeople, ranking, findByName, backupDue,
 } from './logic.js';
 import { load, save, toBackup, parseBackup } from './storage.js';
 import { DEALER, HAND, PODIUM_EGGS, QR_EGG } from './eggs.js';
@@ -50,6 +50,7 @@ function home() {
   const { groups, done } = groupOrders(state.orders, today());
   const expiring = expiringLinks(state, today());
   const prepare = toPrepare(state, today());
+  const nothing = nothingTomorrow(state, today());
   return `
     <header class="bar">
       <h1>Bestellingen</h1>
@@ -66,6 +67,8 @@ function home() {
     </header>
     <main class="with-footer">
       ${prepare.map(prepareCard).join('')}
+      ${nothing ? `<div class="ready"><span>✓ Morgen niets klaar te zetten
+        ${nothing.boxes ? `<small>Overmorgen: ${formatBoxes(nothing.boxes)}</small>` : ''}</span></div>` : ''}
       ${expiring.length ? `<button class="notice" data-action="links">
         Betaallink verloopt binnenkort of is verlopen: ${expiring.map(formatEuro).join(', ')}</button>` : ''}
       ${backupDue(state, today()) ? `<button class="notice" data-action="backup">

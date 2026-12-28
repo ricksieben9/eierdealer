@@ -107,7 +107,9 @@ article, .payment { background: var(--card); border-radius: 22px; padding: 12px;
   margin: 8px 0 12px; padding: 6px 6px 6px 16px; border-radius: 22px;
   background: var(--green-soft); color: var(--green); font-weight: 600;
 }
+.ready span { padding: 8px 0; }
 .ready button { flex: none; background: none; }
+.ready small { display: block; font-size: inherit; font-weight: 400; }
 .question strong { display: block; margin-top: 10px; font-size: 40px; line-height: 1.2; }
 
 .payment { padding: 0 14px; }

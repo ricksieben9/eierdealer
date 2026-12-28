@@ -120,6 +120,15 @@ export function toPrepare({ orders, ready }, today) {
   }).filter(p => p.count);
 }
 
+// Voor de groene balk: null als er voor morgen iets klaar moet staan of vandaag nog iets mee moet,
+// anders het aantal dozen voor overmorgen.
+export function nothingTomorrow(state, today) {
+  if (toPrepare(state, today).some(p => p.day !== today || p.extra)) return null;
+  const dayAfter = addDays(today, 2);
+  const boxes = state.orders.filter(o => o.day === dayAfter && !o.delivered).reduce((sum, o) => sum + o.boxes, 0);
+  return { boxes };
+}
+
 // Wie de laatste 12 maanden de meeste geleverde eieren had. Een gelijk aantal geeft dezelfde plaats.
 export function ranking({ people, orders }, today) {
   const yearAgo = `${today.slice(0, 4) - 1}${today.slice(4)}`;
